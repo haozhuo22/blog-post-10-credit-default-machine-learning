@@ -1,0 +1,85 @@
+---
+title: "Who Will Default Next Month? Building an Interpretable Credit-Risk Model"
+subtitle: "A complete machine-learning workflow with honest validation, probability calibration, and a fairness audit"
+date: 2026-12-06
+author: "Haozhuo Zhang"
+lang: en
+categories: [machine-learning, credit-risk, random-forest, interpretability]
+description: "LASSO and probability forests improve substantially on a constant-rate benchmark, but useful credit-risk prediction still requires calibration, threshold choice, and fairness monitoring."
+resources:
+  - figures/*
+  - data/processed/*
+format:
+  html:
+    theme: flatly
+    toc: true
+    code-fold: true
+    code-summary: "Show reproducible R code"
+    fig-responsive: true
+execute:
+  enabled: false
+---
+
+## A useful prediction problem
+
+Credit-card default is costly for lenders and stressful for borrowers. A well-designed model could help a bank identify accounts for early reminders or voluntary payment-plan offers. It should estimate **risk**, not automatically deny credit.
+
+I use the UCI *Default of Credit Card Clients* dataset: 30,000 Taiwanese cardholders with credit limits, six months of bills, payments and repayment status, plus whether the customer defaulted the following month. The default rate is 22.1%, so accuracy alone is misleading: predicting “no default” for everyone would already be 77.9% accurate.
+
+I compare that constant-rate benchmark with two algorithms. **LASSO logistic regression** provides a sparse linear probability model; a **probability random forest** captures nonlinearities and interactions. I exclude sex from the predictors and reserve it only for a final performance audit. The remaining demographic variables should still be treated cautiously.
+
+## Training without peeking
+
+I make a stratified 60/20/20 split: 17,999 training observations, 6,000 validation observations, and 6,001 test observations. The test outcomes remain unopened until every modeling choice is fixed.
+
+On the validation set, I choose LASSO's penalty from 60 values. For the forest, I compare nine combinations of `mtry` and minimum node size. I select by **log loss**, which rewards accurate probabilities and strongly penalizes confident mistakes. The winning forest uses `mtry = 5` and a minimum node size of 100. Classification thresholds—0.255 for LASSO and 0.225 for the forest—maximize validation balanced accuracy, not test performance.
+
+```{r}
+# Tune only on validation data; test labels are not referenced.
+rf_grid <- crossing(
+  mtry = c(5, 10, 16),
+  min_node_size = c(20, 50, 100)
+)
+
+final_forest <- ranger(
+  default ~ ., data = development,
+  probability = TRUE, num.trees = 800,
+  mtry = 5, min.node.size = 100,
+  importance = "permutation", seed = 6400
+)
+```
+
+## What survives the test set?
+
+| Model | ROC AUC | PR AUC | Log loss | Brier score | Recall in top-risk 20% |
+|---|---:|---:|---:|---:|---:|
+| Constant-rate benchmark | 0.500 | 0.221 | 0.529 | 0.172 | 20.0% |
+| LASSO logistic | 0.769 | 0.536 | 0.439 | 0.138 | 49.5% |
+| Probability forest | **0.792** | **0.578** | **0.420** | **0.131** | **53.1%** |
+
+ROC AUC measures ranking across thresholds. Precision–recall AUC is especially informative when defaults are uncommon. The forest wins both and has the lowest probability error. If resources allowed outreach to only the highest-risk 20% of customers, it would identify 53.1% of defaults—a lift of 2.65 over untargeted selection.
+
+![ROC and precision-recall curves for LASSO logistic regression and the probability forest.](figures/figure1_discrimination.png){fig-alt="Two test-set performance curves show the probability forest slightly outperforming LASSO and both substantially outperforming non-informative reference lines." width="100%"}
+
+Ranking is not enough: a stated 30% risk should correspond to roughly a 30% observed rate. Both models track the 45-degree calibration line reasonably well, although the forest is somewhat overconfident in its highest-risk group.
+
+![Calibration curves comparing predicted probabilities with observed default rates.](figures/figure2_calibration.png){fig-alt="Decile calibration curves for LASSO and the probability forest lie close to the perfect-calibration diagonal, with some deviation among the highest-risk predictions." width="88%"}
+
+## What did the forest learn?
+
+Permutation importance asks how much out-of-bag performance deteriorates when one feature is scrambled. Recent repayment status is most important, followed by average payment, recent and average bills, and credit utilization. Importance is predictive association, not a causal claim.
+
+![Permutation feature importance for the final probability forest.](figures/figure3_permutation_importance.png){fig-alt="A horizontal bar chart ranks latest repayment status, average payment, latest bill, average bill, and credit utilization as the strongest predictors." width="100%"}
+
+Partial dependence makes the fitted relationship more concrete. Holding the observed customer mix constant, predicted risk jumps from about 21% to 41% once the latest payment is two months late. Risk generally declines as the credit limit rises, then flattens. These curves summarize the model; changing a limit or status would not necessarily cause the predicted difference.
+
+![Partial-dependence plots for latest repayment status and credit limit.](figures/figure4_partial_dependence.png){fig-alt="Predicted default risk rises sharply when repayment is two months late and declines as credit limits increase before flattening." width="100%"}
+
+## Model choice and responsibility
+
+I would choose the probability forest for **human-reviewed early-intervention prioritization** because it improves discrimination, probability accuracy and high-risk capture. At its validation-selected threshold, test sensitivity is 67.3% and specificity is 76.8%.
+
+Excluding sex does not guarantee equal outcomes. The forest's AUC is similar for men (0.786) and women (0.796), but its false-positive rate is 25.6% for men versus 21.6% for women. Before deployment, the bank should test temporal and external validity, examine other protected groups, monitor calibration drift, document adverse-action reasons, and let customers contest errors. The complete workflow therefore supports targeted assistance and further validation—not autonomous credit decisions.
+
+**Sources and reproducibility.** Data are from Yeh's [UCI dataset](https://archive.ics.uci.edu/dataset/350/defaultofcreditcardclients), licensed CC BY 4.0, and the associated [2009 study](https://doi.org/10.1016/j.eswa.2007.12.020). Probability forests use the [`ranger` implementation](https://cran.r-project.org/package=ranger). The raw archive, clean dataframe, fixed split, tuning results, test predictions, metrics, full R code and figures are available in the [project repository](https://github.com/haozhuo22/blog-post-10-credit-default-machine-learning).
+

@@ -1,0 +1,12 @@
+{
+  "n": 30000,
+  "default_rate": 0.2212,
+  "train_n": 17999,
+  "validation_n": 6000,
+  "test_n": 6001,
+  "best_lambda": 0.0008,
+  "best_rf_mtry": 5,
+  "best_rf_min_node_size": 100,
+  "lasso_threshold": 0.255,
+  "forest_threshold": 0.225
+}

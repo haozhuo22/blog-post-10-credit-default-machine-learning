@@ -1,0 +1,9 @@
+.DS_Store
+.Rhistory
+.Rproj.user/
+.Rlib/
+_site/
+index.html
+index_files/
+data/raw/default of credit card clients.xls
+
